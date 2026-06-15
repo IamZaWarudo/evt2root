@@ -1,0 +1,237 @@
+EVT2ROOT + BETASORT QUICK MANUAL
+================================
+
+Data flow:
+
+  .evt
+    -> evt2root
+    -> tree .root
+    -> betasort
+    -> histogram .root
+    -> ROOT / groot
+
+
+Build
+-----
+
+evt2root:
+
+  cd /Users/sohams/Sandbox/evt2root
+  make
+
+betasort:
+
+  cd /Users/sohams/Sandbox/betasort
+  make
+
+
+evt2root Clean CLI
+------------------
+
+Show help:
+
+  ./bin/evt2root --help
+
+Inspect ring items:
+
+  ./bin/evt2root inspect input.evt --items N
+
+Scan decoded hits:
+
+  ./bin/evt2root scan input.evt --max-events N
+
+Scan raw channel keys:
+
+  ./bin/evt2root rawscan input.evt --max-events N
+
+Generate channel-map template:
+
+  ./bin/evt2root makemap input.evt output_map.txt --max-events N
+
+Convert full EVT file:
+
+  ./bin/evt2root convert input.evt output.root channel_map.txt
+
+Convert limited number of events:
+
+  ./bin/evt2root convert input.evt output.root channel_map.txt --max-events N
+
+
+Channel Map
+-----------
+
+File:
+
+  /Users/sohams/Sandbox/evt2root/channel_map.txt
+
+Current run1102 map:
+
+  # rawKey betasortId label
+  0x0c0c0064 256 Clover1A
+  0x0f0c01f4 257 Clover1B
+  0x0f0e01f4 258 Clover1C
+
+
+Check Raw Channels
+------------------
+
+Use the improved CLI:
+
+  cd /Users/sohams/Sandbox/evt2root
+
+  ./bin/evt2root rawscan \
+    /Users/sohams/Documents/NuclearPhysics/clover/evt/run1102/run-1102-00.evt \
+    --max-events 100000 \
+    | tail -n +2 \
+    | awk -F, '{printf "%10d  0x%08x\n", $10, $10}' \
+    | sort \
+    | uniq -c
+
+
+Generate A Channel Map Template
+-------------------------------
+
+  cd /Users/sohams/Sandbox/evt2root
+
+  ./bin/evt2root makemap \
+    /Users/sohams/Documents/NuclearPhysics/clover/evt/run1102/run-1102-00.evt \
+    channel_map_template.txt \
+    --max-events 100000
+
+Then edit the template into the real map:
+
+  channel_map.txt
+
+Example final map:
+
+  # rawKey betasortId label count
+  0x0c0c0064 256 Clover1A 418156
+  0x0f0c01f4 257 Clover1B 56001
+  0x0f0e01f4 258 Clover1C 9579
+
+
+Convert EVT To ROOT
+-------------------
+
+Full production conversion:
+
+  cd /Users/sohams/Sandbox/evt2root
+
+  ./bin/evt2root convert \
+    /Users/sohams/Documents/NuclearPhysics/clover/evt/run1102/run-1102-00.evt \
+    run1102-00.root \
+    /Users/sohams/Sandbox/evt2root/channel_map.txt
+
+Limited debug conversion:
+
+  ./bin/evt2root convert \
+    /Users/sohams/Documents/NuclearPhysics/clover/evt/run1102/run-1102-00.evt \
+    run1102-00-debug.root \
+    /Users/sohams/Sandbox/evt2root/channel_map.txt \
+    --max-events 1000
+
+
+Check Converted ROOT File
+-------------------------
+
+  rootls -t /Users/sohams/Sandbox/evt2root/run1102-00.root
+
+Expected:
+
+  TTree tree
+
+Expected branches:
+
+  evID
+  multi
+  id
+  e
+  e_t
+  cfd
+  pileup
+  qdc
+  traceLength
+  trace
+
+
+Run Betasort
+------------
+
+  cd /Users/sohams/Sandbox/betasort
+
+  ./bin/betasort -q \
+    /Users/sohams/Sandbox/evt2root/run1102-00.root
+
+
+Find Betasort Histogram Output
+------------------------------
+
+Histograms are written here:
+
+  /Users/sohams/Sandbox/betasort/histOutput
+
+List files:
+
+  ls -lh /Users/sohams/Sandbox/betasort/histOutput
+
+
+Inspect Histograms
+------------------
+
+Top level:
+
+  rootls -t /Users/sohams/Sandbox/betasort/histOutput/hist0-00.root
+
+Clover histograms:
+
+  rootls -t /Users/sohams/Sandbox/betasort/histOutput/hist0-00.root:hpge
+
+Expected:
+
+  clovers
+  addback
+  ab_mult
+  ggTime
+
+
+Draw In ROOT
+------------
+
+  cd /Users/sohams/Sandbox/betasort
+  root histOutput/hist0-00.root
+
+Inside ROOT:
+
+  _file0->cd("hpge")
+  gDirectory->ls()
+  clovers->Draw("colz")
+
+Other plots:
+
+  addback->Draw("colz")
+  ggTime->Draw("colz")
+  ab_mult->Draw("colz")
+
+
+Open In Groot
+-------------
+
+  cd /Users/sohams/Packages/groot
+
+  ./bin/groot -g \
+    /Users/sohams/Sandbox/betasort/histOutput/hist0-00.root
+
+
+Notes
+-----
+
+run-1102-00.evt through run-1102-07.evt use the same three raw keys:
+
+  0x0c0c0064
+  0x0f0c01f4
+  0x0f0e01f4
+
+run-1102-08.evt appears invalid/all-zero for the current decoder.
+
+TreeOut filled[0] is expected for clover-only data. The clover histograms are
+the useful output until more detector channels are mapped.

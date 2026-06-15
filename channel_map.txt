@@ -1,0 +1,4 @@
+# rawKey betasortId label
+0x0c0c0064 256 Clover1A
+0x0f0c01f4 257 Clover1B
+0x0f0e01f4 258 Clover1C

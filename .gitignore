@@ -1,0 +1,8 @@
+build/
+bin/
+rootOutput/
+*.root
+.DS_Store
+.vscode/
+.idea/
+*.swp
