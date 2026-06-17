@@ -227,6 +227,34 @@ std::uint64_t EvtReader::FirstBadRingItemOffset() const {
   return fFirstBadRingItemOffset;
 }
 
+unsigned long long EvtReader::DdasPayloadsSeen() const {
+  return fDdasPayloadsSeen;
+}
+
+unsigned long long EvtReader::DdasHitsDecoded() const {
+  return fDdasHitsDecoded;
+}
+
+unsigned long long EvtReader::RejectedDdasPayloads() const {
+  return fRejectedDdasPayloads;
+}
+
+unsigned long long EvtReader::HitsWithEnergySums() const {
+  return fHitsWithEnergySums;
+}
+
+unsigned long long EvtReader::HitsWithQdcSums() const {
+  return fHitsWithQdcSums;
+}
+
+unsigned long long EvtReader::HitsWithExternalTimestamp() const {
+  return fHitsWithExternalTimestamp;
+}
+
+unsigned long long EvtReader::HitsWithTraces() const {
+  return fHitsWithTraces;
+}
+
 bool EvtReader::ReadNext(RingItem& item) {
   unsigned char header[8];
 
@@ -307,68 +335,424 @@ void EvtReader::PrintItems(std::size_t maxItems) {
   }
 }
 
+bool EvtReader::LooksLikeDdasHit(const unsigned char* data,
+                                 std::size_t bytes) {
+  if(bytes < 24) {
+    return false;
+  }
+
+  const std::uint32_t sizeInShorts = ReadLe32(data);
+  const std::size_t declaredBytes =
+    static_cast<std::size_t>(sizeInShorts) * sizeof(std::uint16_t);
+
+  if(declaredBytes < 24 || declaredBytes > bytes) {
+    return false;
+  }
+
+  const std::uint32_t moduleInfo = ReadLe32(data + 4);
+  const std::uint32_t moduleMSPS = moduleInfo & 0xffff;
+
+  if(moduleMSPS != 100 &&
+     moduleMSPS != 250 &&
+     moduleMSPS != 500) {
+    return false;
+  }
+
+  if((sizeInShorts % 2) != 0) {
+    return false;
+  }
+
+  const unsigned char* pixieData = data + 8;
+  const std::size_t pixieBytes = declaredBytes - 8;
+
+  if(!LooksLikePixieHit(pixieData, pixieBytes)) {
+    return false;
+  }
+
+  const std::uint32_t pixieWord0 = ReadLe32(pixieData);
+  const std::uint32_t eventLength =
+    (pixieWord0 >> 17) & 0x3fff;
+
+  const std::size_t expectedPixieBytes =
+    static_cast<std::size_t>(eventLength) *
+    sizeof(std::uint32_t);
+
+  return expectedPixieBytes == pixieBytes; 
+}
+
+bool EvtReader::LooksLikePixieHit(const unsigned char* data,
+                                  std::size_t bytes) {
+  if(bytes < 16) {
+    return false;
+  }
+
+  const std::uint32_t word0 = ReadLe32(data);
+  const std::uint32_t word3 = ReadLe32(data + 12);
+
+  const std::uint32_t headerLength = (word0 >> 12) & 0x1f;
+  const std::uint32_t eventLength = (word0 >> 17) & 0x3fff;
+  const std::uint32_t traceLength = (word3 >> 16) & 0x7fff;
+
+  const bool validHeaderLength =
+    headerLength == 4  ||
+    headerLength == 6  ||
+    headerLength == 8  ||
+    headerLength == 10 ||
+    headerLength == 12 ||
+    headerLength == 14 ||
+    headerLength == 16 ||
+    headerLength == 18;
+
+  if(!validHeaderLength) {
+    return false;
+  }
+
+  if(eventLength < headerLength) {
+    return false;
+  }
+ 
+  if((traceLength % 2) != 0) {
+    return false;
+  }
+
+  const std::size_t traceWords =
+    static_cast<std::size_t>(traceLength) / 2;
+
+  if(eventLength != headerLength + traceWords) {
+    return false;
+  }
+
+  const std::size_t eventBytes =
+    static_cast<std::size_t>(eventLength) * sizeof(std::uint32_t);
+
+  return eventBytes <= bytes;
+}
+
 bool EvtReader::DecodeFragmentPayload(const unsigned char* data,
                                       std::size_t bytes,
                                       std::uint64_t fragmentTimestamp,
-				      std::uint32_t fragmentSourceId,
-				      std::uint32_t nestedSourceId,
+                                      std::uint32_t fragmentSourceId,
+                                      std::uint32_t nestedSourceId,
                                       DdasHitRecord& hit) {
-  if(bytes < 24) {
+  fDdasPayloadsSeen++;
+
+  if(!LooksLikeDdasHit(data, bytes)) {
+    fRejectedDdasPayloads++;
+    return false;
+  }
+
+  if(!DecodeDdasHit(data,
+                    bytes,
+                    fragmentTimestamp,
+                    fragmentSourceId,
+                    nestedSourceId,
+                    hit)) {
+    fRejectedDdasPayloads++;
+    return false;
+  }
+
+  fDdasHitsDecoded++;
+
+  if(!hit.energySums.empty()) {
+    fHitsWithEnergySums++;
+  }
+
+  if(!hit.qdc.empty()) {
+    fHitsWithQdcSums++;
+  }
+
+  if(hit.hasExternalTimestamp) {
+    fHitsWithExternalTimestamp++;
+  }
+
+  if(!hit.trace.empty()) {
+    fHitsWithTraces++;
+  }
+
+  return true;
+}
+
+bool EvtReader::DecodeDdasHit(const unsigned char* data,
+                              std::size_t bytes,
+                              std::uint64_t fragmentTimestamp,
+                              std::uint32_t fragmentSourceId,
+                              std::uint32_t nestedSourceId,
+                              DdasHitRecord& hit) {
+  if(!LooksLikeDdasHit(data, bytes)) {
+    return false;
+  }
+
+  const std::size_t declaredBytes =
+    static_cast<std::size_t>(ReadLe32(data)) *
+    sizeof(std::uint16_t);
+
+  const std::uint32_t moduleInfo = ReadLe32(data + 4);
+
+  hit.moduleMSPS = static_cast<int>(moduleInfo & 0xffff);
+  hit.adcResolution =
+    static_cast<int>((moduleInfo >> 16) & 0xff);
+  hit.hardwareRevision =
+    static_cast<int>((moduleInfo >> 24) & 0xff);
+
+  if(!DecodePixieHit(data + 8,
+                     declaredBytes - 8,
+                     fragmentTimestamp,
+                     fragmentSourceId,
+                     nestedSourceId,
+                     hit)) {
+    return false;
+  }
+
+  // Preserve all six original DDAS words for diagnostics.
+  for(std::size_t i = 0; i < 6; ++i) {
+    hit.raw[i] = ReadLe32(data + i * 4);
+  }
+
+  const std::uint32_t timeLow = ReadLe32(data + 12);
+  const std::uint32_t timeAndCfd = ReadLe32(data + 16);
+
+  const std::uint64_t timestamp =
+    (static_cast<std::uint64_t>(timeAndCfd & 0xffff) << 32) |
+    timeLow;
+
+  if(hit.moduleMSPS == 250) {
+    hit.time = static_cast<double>(timestamp * 8);
+  } else {
+    // Both 100 and 500 MSPS modules use a 100 MHz timestamp clock.
+    hit.time = static_cast<double>(timestamp * 10);
+  }
+
+  return true;
+}
+
+bool EvtReader::DecodePixieHit(const unsigned char* data,
+                               std::size_t bytes,
+                               std::uint64_t fragmentTimestamp,
+                               std::uint32_t fragmentSourceId,
+                               std::uint32_t nestedSourceId,
+                               DdasHitRecord& hit) {
+  if(!LooksLikePixieHit(data, bytes)) {
     return false;
   }
 
   const std::uint32_t word0 = ReadLe32(data + 0);
   const std::uint32_t word1 = ReadLe32(data + 4);
   const std::uint32_t word2 = ReadLe32(data + 8);
-  const std::uint32_t word5 = ReadLe32(data + 20);
+  const std::uint32_t word3 = ReadLe32(data + 12);
 
   hit.raw[0] = word0;
   hit.raw[1] = word1;
   hit.raw[2] = word2;
-  hit.raw[3] = ReadLe32(data + 12);
-  hit.raw[4] = ReadLe32(data + 16);
-  hit.raw[5] = word5;
+  hit.raw[3] = word3;
+  hit.raw[4] = 0;
+  hit.raw[5] = 0;
+
   hit.fragmentSourceId = fragmentSourceId;
   hit.nestedSourceId = nestedSourceId;
 
-  if(word0 != 12) {
+  if(hit.hardwareRevision == 17) {
+    hit.channel = static_cast<int>(word0 & 0x3f);
+    hit.slot = static_cast<int>((word0 >> 6) & 0xf);
+    hit.crate = static_cast<int>((word0 >> 10) & 0x3);
+  } else {
+    hit.channel = static_cast<int>(word0 & 0xf);
+    hit.slot = static_cast<int>((word0 >> 4) & 0xf);
+    hit.crate = static_cast<int>((word0 >> 8) & 0xf);
+  }
+
+  hit.headerLength = static_cast<int>((word0 >> 12) & 0x1f);
+  hit.eventLength = static_cast<int>((word0 >> 17) & 0x3fff);
+  hit.pileup = static_cast<int>((word0 >> 31) & 0x1);
+
+  hit.address =
+    (static_cast<std::uint32_t>(hit.crate) << 16) |
+    (static_cast<std::uint32_t>(hit.slot) << 8) |
+    static_cast<std::uint32_t>(hit.channel);
+
+  const std::uint64_t coarseTimestamp =
+    (static_cast<std::uint64_t>(word2 & 0xffff) << 32) |
+    static_cast<std::uint64_t>(word1);
+
+  if(hit.moduleMSPS == 100) {
+    // 100-MSPS modules use a 15-bit CFD value and no source field.
+    hit.cfdFailed = ((word2 >> 31) & 0x1) != 0;
+    hit.cfdTriggerSource = 0;
+    hit.cfd = static_cast<int>((word2 >> 16) & 0x7fff);
+
+    hit.cfdCorrection =
+      static_cast<double>(hit.cfd) / 32768.0 * 10.0;
+  } else if(hit.moduleMSPS == 250) {
+    // 250-MSPS modules use 14 CFD bits and one source bit.
+    hit.cfdFailed = ((word2 >> 31) & 0x1) != 0;
+    hit.cfdTriggerSource =
+      static_cast<int>((word2 >> 30) & 0x1);
+    hit.cfd = static_cast<int>((word2 >> 16) & 0x3fff);
+
+    hit.cfdCorrection =
+      (static_cast<double>(hit.cfd) / 16384.0 -
+       static_cast<double>(hit.cfdTriggerSource)) * 4.0;
+  } else if(hit.moduleMSPS == 500) {
+    // 500-MSPS modules encode a three-bit source and 13-bit CFD.
+    hit.cfdTriggerSource =
+      static_cast<int>((word2 >> 29) & 0x7);
+    hit.cfdFailed = hit.cfdTriggerSource == 7;
+    hit.cfd = static_cast<int>((word2 >> 16) & 0x1fff);
+
+    hit.cfdCorrection =
+      (static_cast<double>(hit.cfd) / 8192.0 +
+       static_cast<double>(hit.cfdTriggerSource) - 1.0) * 2.0;
+  } else {
     return false;
   }
 
+  hit.rawEnergy = static_cast<double>(word3 & 0xffff);
+  hit.energy = hit.rawEnergy;
+
+  hit.traceLength = static_cast<int>((word3 >> 16) & 0x7fff);
+  hit.traceOutOfRange = ((word3 >> 31) & 0x1) != 0;
+
+  // Preserve the decoded coarse timestamp for now. Spreadsheet timing
+  // corrections will be introduced separately.
+  hit.time = static_cast<double>(coarseTimestamp);
+
+  hit.energySums.clear();
+  hit.qdc.clear();
+  hit.hasExternalTimestamp = false;
+  hit.externalTimestamp = 0;
+  hit.trace.clear();
+
+  const int extraWords = hit.headerLength - 4;
+  std::size_t optionalWord = 4;
+
+  const bool hasEnergySums =
+    extraWords == 4  ||
+    extraWords == 6  ||
+    extraWords == 12 ||
+    extraWords == 14;
+
+  const bool hasQdcSums =
+    extraWords == 8  ||
+    extraWords == 10 ||
+    extraWords == 12 ||
+    extraWords == 14;
+
+  const bool hasExternalTimestamp =
+    extraWords == 2  ||
+    extraWords == 6  ||
+    extraWords == 10 ||
+    extraWords == 14;
+
+  if(hasEnergySums) {
+    hit.energySums.reserve(4);
+
+    for(std::size_t i = 0; i < 4; ++i) {
+      hit.energySums.push_back(
+        ReadLe32(data + optionalWord * sizeof(std::uint32_t))
+      );
+      optionalWord++;
+    }
+  }
+
+  if(hasQdcSums) {
+    hit.qdc.reserve(8);
+
+    for(std::size_t i = 0; i < 8; ++i) {
+      hit.qdc.push_back(
+        static_cast<int>(
+          ReadLe32(data + optionalWord * sizeof(std::uint32_t))
+        )
+      );
+      optionalWord++;
+    }
+  }
+
+  if(hasExternalTimestamp) {
+    const std::uint32_t timestampLow =
+      ReadLe32(data + optionalWord * sizeof(std::uint32_t));
+    optionalWord++;
+
+    const std::uint32_t timestampHigh =
+      ReadLe32(data + optionalWord * sizeof(std::uint32_t)) &
+      0xffff;
+    optionalWord++;
+
+    hit.externalTimestamp =
+      (static_cast<std::uint64_t>(timestampHigh) << 32) |
+      timestampLow;
+
+    hit.hasExternalTimestamp = true;
+  }
+
+  if(optionalWord != static_cast<std::size_t>(hit.headerLength)) {
+    return false;
+  }
+
+  const std::size_t traceWords =
+    static_cast<std::size_t>(hit.traceLength) / 2;
+
+  const std::size_t traceStartWord =
+    static_cast<std::size_t>(hit.headerLength);
+
+  if(traceStartWord + traceWords !=
+     static_cast<std::size_t>(hit.eventLength)) {
+    return false;
+  }
+
+  hit.trace.reserve(static_cast<std::size_t>(hit.traceLength));
+
+  for(std::size_t i = 0; i < traceWords; ++i) {
+    const std::uint32_t packedSamples =
+      ReadLe32(
+        data +
+        (traceStartWord + i) * sizeof(std::uint32_t)
+      );
+
+    const unsigned short firstSample =
+      static_cast<unsigned short>(packedSamples & 0xffff);
+
+    const unsigned short secondSample =
+      static_cast<unsigned short>((packedSamples >> 16) & 0xffff);
+
+    hit.trace.push_back(firstSample);
+    hit.trace.push_back(secondSample);
+  }
+
+  if(hit.trace.size() !=
+     static_cast<std::size_t>(hit.traceLength)) {
+    return false;
+  }
+
+
   if(fDetectorMap) {
-    const DetectorMapEntry* entry = fDetectorMap->FindByRawKey(word1);
+    const DetectorMapEntry* entry =
+      fDetectorMap->FindByAddress(hit.address);
+
     if(entry) {
-      hit.crate = entry->crate;
-      hit.slot = entry->slot;
-      hit.channel = entry->channel;
-      hit.address = entry->address;
       hit.id = entry->number;
       hit.hasDetectorMapEntry = true;
       hit.detectorName = entry->name;
-      hit.calibratedEnergy = entry->offset + entry->gain * static_cast<double>(word5);
+      hit.calibratedEnergy =
+        entry->offset + entry->gain * hit.rawEnergy;
     } else {
       hit.id = -1;
       hit.hasDetectorMapEntry = false;
-      hit.calibratedEnergy = static_cast<double>(word5);
-      fUnknownRawKeys[word1]++;
+      hit.calibratedEnergy = hit.rawEnergy;
+
+      // The existing diagnostic map can also hold an unknown address.
+      fUnknownRawKeys[hit.address]++;
     }
   } else {
-    hit.id = static_cast<int>(word1 & 0xffff);
-    hit.calibratedEnergy = static_cast<double>(word5);
-  }
- 
-  hit.rawEnergy = static_cast<double>(word5);
-  hit.energy = hit.rawEnergy;
-  hit.time = static_cast<double>(fragmentTimestamp);
-  
-  const std::uint32_t cfdWord = word2 & 0xffff;
-  hit.cfdForced = (cfdWord & 0x8000) != 0;
-  hit.cfdSource = (cfdWord & 0x4000) != 0;
-  hit.cfd = static_cast<int>(cfdWord & 0x3fff);
+    if(hit.slot >= 2) {
+      hit.id =
+        hit.crate * 256 +
+        (hit.slot - 2) * 16 +
+        hit.channel;
+    } else {
+      hit.id = -1;
+    }
 
-  hit.pileup = 0;
-  hit.qdc.clear();
-  hit.trace.clear();
+    hit.calibratedEnergy = hit.rawEnergy;
+  }
 
   return true;
 }
@@ -497,43 +881,52 @@ void EvtReader::ScanRawHits(std::size_t maxEvents) {
   std::size_t events = 0;
   std::size_t hits = 0;
 
-  std::cout << "event,hit,id,energy,time,cfd,fragmentSource,nestedSource,"
-            << "w0,w1,w2,w3,w4,w5,"
-            << "w1_low16,w1_high16,w1_b0,w1_b1,w1_b2,w1_b3,"
-            << "w2_low16,w2_high16,w4_low16,w4_high16\n";
+  std::cout
+    << "event,hit,id,address,crate,slot,channel,"
+    << "energy,time,cfd,cfdCorrection,cfdFailed,cfdTriggerSource,"
+    << "moduleMSPS,adcResolution,hardwareRevision,"
+    << "headerLength,eventLength,traceLength,"
+    << "energySumCount,qdcCount,"
+    << "hasExternalTimestamp,externalTimestamp,"
+    << "fragmentSource,nestedSource,"
+    << "w0,w1,w2,w3,w4,w5\n";
 
   while(ReadNextPhysicsEvent(event)) {
     for(std::size_t i = 0; i < event.hits.size(); ++i) {
       const DdasHitRecord& hit = event.hits.at(i);
 
-      const std::uint32_t w1 = hit.raw[1];
-      const std::uint32_t w2 = hit.raw[2];
-      const std::uint32_t w4 = hit.raw[4];
-
-      std::cout << event.evID << ","
-                << i << ","
-                << hit.id << ","
-                << hit.energy << ","
-                << hit.time << ","
-                << hit.cfd << ","
-                << hit.fragmentSourceId << ","
-                << hit.nestedSourceId << ","
-                << hit.raw[0] << ","
-                << hit.raw[1] << ","
-                << hit.raw[2] << ","
-                << hit.raw[3] << ","
-                << hit.raw[4] << ","
-                << hit.raw[5] << ","
-                << (w1 & 0xffff) << ","
-                << ((w1 >> 16) & 0xffff) << ","
-                << (w1 & 0xff) << ","
-                << ((w1 >> 8) & 0xff) << ","
-                << ((w1 >> 16) & 0xff) << ","
-                << ((w1 >> 24) & 0xff) << ","
-                << (w2 & 0xffff) << ","
-                << ((w2 >> 16) & 0xffff) << ","
-                << (w4 & 0xffff) << ","
-                << ((w4 >> 16) & 0xffff) << "\n";
+      std::cout
+        << event.evID << ","
+        << i << ","
+        << hit.id << ","
+        << hit.address << ","
+        << hit.crate << ","
+        << hit.slot << ","
+        << hit.channel << ","
+        << hit.rawEnergy << ","
+        << hit.time << ","
+        << hit.cfd << ","
+        << hit.cfdCorrection << ","
+        << hit.cfdFailed << ","
+        << hit.cfdTriggerSource << ","
+        << hit.moduleMSPS << ","
+        << hit.adcResolution << ","
+        << hit.hardwareRevision << ","
+        << hit.headerLength << ","
+        << hit.eventLength << ","
+        << hit.traceLength << ","
+        << hit.energySums.size() << ","
+        << hit.qdc.size() << ","
+        << hit.hasExternalTimestamp << ","
+        << hit.externalTimestamp << ","
+        << hit.fragmentSourceId << ","
+        << hit.nestedSourceId << ","
+        << hit.raw[0] << ","
+        << hit.raw[1] << ","
+        << hit.raw[2] << ","
+        << hit.raw[3] << ","
+        << hit.raw[4] << ","
+        << hit.raw[5] << "\n";
 
       hits++;
     }

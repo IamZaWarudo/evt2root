@@ -201,6 +201,21 @@ namespace {
               << "\n";
   }
 
+  void PrintDdasDiagnostics(const EvtReader& reader) {
+    std::cout
+      << "DDAS payloads seen: " << reader.DdasPayloadsSeen() << "\n"
+      << "DDAS hits decoded: " << reader.DdasHitsDecoded() << "\n"
+      << "Rejected DDAS payloads: "
+      << reader.RejectedDdasPayloads() << "\n"
+      << "Hits with energy sums: "
+      << reader.HitsWithEnergySums() << "\n"
+      << "Hits with QDC sums: "
+      << reader.HitsWithQdcSums() << "\n"
+      << "Hits with external timestamps: "
+      << reader.HitsWithExternalTimestamp() << "\n"
+      << "Hits with traces: "
+      << reader.HitsWithTraces() << "\n";
+  }
 
   int RunConvertMode(const std::string& inputPath,
                      const std::string& outputPath,
@@ -239,6 +254,7 @@ namespace {
 	writer.Close();
 	PrintUnknownRawKeys(reader);
 	PrintBadRingItems(reader);
+ 	PrintDdasDiagnostics(reader);
 
     std::cout << "Converted " << written << " events\n"
               << "Input:  " << inputPath << "\n"
