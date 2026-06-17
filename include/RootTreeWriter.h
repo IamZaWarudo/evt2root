@@ -6,13 +6,19 @@
 #include <string>
 #include <vector>
 
+enum class EnergyMode {
+  Raw,
+  Calibrated
+};
+
 class TFile;
 class TTree;
 
 class RootTreeWriter {
 public:
-  explicit RootTreeWriter(const std::string& outputPath);
-  ~RootTreeWriter();
+  RootTreeWriter(const std::string& outputPath,
+		 EnergyMode energyMode = EnergyMode::Raw);
+  ~RootTreeWriter();  
 
   void FillFakeEvent(unsigned long long eventId);
   void FillEvent(const DdasEventRecord& event);
@@ -21,6 +27,7 @@ public:
 private:
   TFile* fFile = nullptr;
   TTree* fTree = nullptr;
+  EnergyMode fEnergyMode = EnergyMode::Raw;
 
   unsigned long long evID = 0;
   int multi = 0;

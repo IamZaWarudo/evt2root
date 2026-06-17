@@ -1,5 +1,5 @@
 
-#include "ChannelMap.h"
+#include "DetectorMap.h"
 #include "EvtReader.h"
 #include "RootTreeWriter.h"
 
@@ -19,21 +19,22 @@ namespace {
   void PrintUsage(const char* programName) {
     std::cerr
       << "Usage:\n"
-      << "  " << programName << " convert input.evt output.root channel_map.txt [--max-events N]\n"
-      << "  " << programName << " inspect input.evt [--items N]\n"
-      << "  " << programName << " rawscan input.evt [--max-events N]\n"
-      << "  " << programName << " scan input.evt [--max-events N]\n"
-      << "  " << programName << " makemap input.evt output_map.txt [--max-events N]\n"
+      << "  " << programName << " convert raw input.evt output.root detmap.tsv [-max-events N]\n"
+      << "  " << programName << " convert calibrated input.evt output.root detmap.tsv [-max-events N]\n"
+      << "  " << programName << " inspect input.evt [-items N]\n"
+      << "  " << programName << " rawscan input.evt [-max-events N]\n"
+      << "  " << programName << " scan input.evt [-max-events N]\n"
+      << "  " << programName << " makemap input.evt output_map.txt [-max-events N]\n"
       << "\n"
       << "Developer/debug:\n"
-      << "  " << programName << " fake output.root [--events N]\n";
+      << "  " << programName << " fake output.root [-events N]\n";
   }
 
-  unsigned long long ParseCount(const char* text) {
-    return std::strtoull(text, nullptr, 10);
-  }
+   unsigned long long ParseCount(const char* text) {
+     return std::strtoull(text, nullptr, 10);
+   }
 
-  unsigned long long OptionCount(int argc,
+   unsigned long long OptionCount(int argc,
                                 char** argv,
                                 int start,
                                 const std::string& optionName,
@@ -47,14 +48,16 @@ namespace {
     return defaultValue;
   }
 
-  bool WantsHelp(int argc, char** argv) {
+
+    bool WantsHelp(int argc, char** argv) {
     if(argc < 2) {
       return true;
     }
 
     const std::string arg = argv[1];
-    return arg == "-h" || arg == "--help" || arg == "help";
+    return arg == "-h" || arg == "-help" || arg == "help";
   }
+
 
   int RunFakeMode(const std::string& outputPath, unsigned long long events) {
     RootTreeWriter writer(outputPath);
@@ -130,21 +133,30 @@ namespace {
     return 0;
   }
 
-  std::string RootOutputPath(const std::string& outputPath) {
+
+  std::string RootOutputPath(const std::string& outputPath,
+                             EnergyMode energyMode) {
     namespace fs = std::filesystem;
 
-    const fs::path outDir("rootOutput");
-    fs::create_directories(outDir);
+    const fs::path requested(outputPath);
 
-    fs::path requested(outputPath);
-
+    // Explicit paths such as /private/tmp/test.root are left unchanged.
     if(requested.has_parent_path()) {
       return requested.string();
     }
 
+    const std::string modeDirectory =
+      energyMode == EnergyMode::Calibrated ? "calibrated" : "raw";
+
+    const fs::path outDir =
+      fs::path("rootOutput") / modeDirectory;
+
+    fs::create_directories(outDir);
+
     return (outDir / requested.filename()).string();
   }
 
+ 
   bool ShouldPrintProgress(std::chrono::steady_clock::time_point& lastPrint) {
     const auto now = std::chrono::steady_clock::now();
 
@@ -156,18 +168,52 @@ namespace {
     return true;
   }
 
+  void PrintUnknownRawKeys(const EvtReader& reader) {
+    const auto& unknown = reader.UnknownRawKeys();
+
+    if(unknown.empty()) {
+      std::cout << "Unknown raw keys: 0\n";
+      return;
+    }
+
+    std::cout << "Unknown raw keys: " << unknown.size() << "\n";
+
+    for(const auto& entry : unknown) {
+      std::cout << "  0x"
+                << std::hex << std::setw(8) << std::setfill('0') << entry.first
+                << std::dec << std::setfill(' ')
+                << " count=" << entry.second
+                << "\n";
+    }
+  }
+
+  void PrintBadRingItems(const EvtReader& reader) {
+    const unsigned long long bad = reader.BadRingItems();
+
+    if(bad == 0) {
+      std::cout << "Bad ring items: 0\n";
+      return;
+    }
+
+    std::cout << "Bad ring items: " << bad << "\n"
+              << "First bad ring item offset: "
+              << reader.FirstBadRingItemOffset()
+              << "\n";
+  }
+
 
   int RunConvertMode(const std::string& inputPath,
                      const std::string& outputPath,
-                     const std::string& channelMapPath,
+                     const std::string& detectorMapPath,
+		     EnergyMode energyMode,
                      unsigned long long maxEvents) {
-    ChannelMap channelMap;
-    channelMap.Load(channelMapPath);
+    DetectorMap detectorMap;
+    detectorMap.Load(detectorMapPath);
 
-    EvtReader reader(inputPath, &channelMap);
+    EvtReader reader(inputPath, &detectorMap);
 
-    const std::string finalOutputPath = RootOutputPath(outputPath);
-    RootTreeWriter writer(finalOutputPath);
+    const std::string finalOutputPath = RootOutputPath(outputPath, energyMode);
+    RootTreeWriter writer(finalOutputPath, energyMode);
 
     DdasEventRecord event;
     unsigned long long written = 0;
@@ -188,9 +234,11 @@ namespace {
  	  }
 	}	
 
-std::cout << "\rConverted events: " << written << "\n";
+	std::cout << "\rConverted events: " << written << "\n";
 
-writer.Close();
+	writer.Close();
+	PrintUnknownRawKeys(reader);
+	PrintBadRingItems(reader);
 
     std::cout << "Converted " << written << " events\n"
               << "Input:  " << inputPath << "\n"
@@ -209,16 +257,35 @@ int main(int argc, char** argv) {
 
     const std::string mode = argv[1];
 
-    if(mode == "convert") {
-      if(argc < 5) {
+if(mode == "convert") {
+      if(argc < 6) {
         PrintUsage(argv[0]);
         return 1;
       }
 
-      const unsigned long long maxEvents =
-        OptionCount(argc, argv, 5, "--max-events", 0);
+      const std::string energyModeText = argv[2];
 
-      return RunConvertMode(argv[2], argv[3], argv[4], maxEvents);
+      EnergyMode energyMode;
+      if(energyModeText == "raw") {
+        energyMode = EnergyMode::Raw;
+      } else if(energyModeText == "calibrated") {
+        energyMode = EnergyMode::Calibrated;
+      } else {
+        throw std::runtime_error(
+          "Conversion mode must be 'raw' or 'calibrated'"
+        );
+      }
+
+      const unsigned long long maxEvents =
+        OptionCount(argc, argv, 6, "-max-events", 0);
+
+      return RunConvertMode(
+        argv[3],  // input.evt
+        argv[4],  // output.root
+        argv[5],  // detmap.tsv
+        energyMode,
+        maxEvents
+      );
     }
 
     if(mode == "inspect") {
@@ -228,7 +295,7 @@ int main(int argc, char** argv) {
       }
 
       const std::size_t items =
-        static_cast<std::size_t>(OptionCount(argc, argv, 3, "--items", 10));
+        static_cast<std::size_t>(OptionCount(argc, argv, 3, "-items", 10));
 
       return RunInspectMode(argv[2], items);
     }
@@ -240,7 +307,7 @@ int main(int argc, char** argv) {
       }
 
       const std::size_t maxEvents =
-        static_cast<std::size_t>(OptionCount(argc, argv, 3, "--max-events", 100));
+        static_cast<std::size_t>(OptionCount(argc, argv, 3, "-max-events", 100));
 
       return RunRawScanMode(argv[2], maxEvents);
     }
@@ -252,7 +319,7 @@ int main(int argc, char** argv) {
       }
 
       const std::size_t maxEvents =
-        static_cast<std::size_t>(OptionCount(argc, argv, 3, "--max-events", 100));
+        static_cast<std::size_t>(OptionCount(argc, argv, 3, "-max-events", 100));
 
       return RunScanMode(argv[2], maxEvents);
     }
@@ -264,7 +331,7 @@ int main(int argc, char** argv) {
       }
 
       const unsigned long long maxEvents =
-        OptionCount(argc, argv, 4, "--max-events", 0);
+        OptionCount(argc, argv, 4, "-max-events", 0);
 
       return RunMakeMapMode(argv[2], argv[3], maxEvents);
     }
@@ -276,7 +343,7 @@ int main(int argc, char** argv) {
       }
 
       const unsigned long long events =
-        OptionCount(argc, argv, 3, "--events", 1000);
+        OptionCount(argc, argv, 3, "-events", 1000);
 
       return RunFakeMode(argv[2], events);
     }

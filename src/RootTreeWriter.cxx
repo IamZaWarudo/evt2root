@@ -5,7 +5,10 @@
 #include <TFile.h>
 #include <TTree.h>
 
-RootTreeWriter::RootTreeWriter(const std::string& outputPath) {
+RootTreeWriter::RootTreeWriter(const std::string& outputPath,
+				EnergyMode energyMode) 
+  : fEnergyMode(energyMode) 
+  {
   fFile = new TFile(outputPath.c_str(), "recreate");
   if(!fFile || !fFile->IsOpen()) {
     throw std::runtime_error("Could not create output ROOT file: " + outputPath);
@@ -77,7 +80,13 @@ void RootTreeWriter::FillEvent(const DdasEventRecord& event) {
 
   for(const DdasHitRecord& hit : event.hits) {
     id.push_back(hit.id);
-    e.push_back(hit.energy);
+   
+    if(fEnergyMode == EnergyMode::Calibrated) {
+	e.push_back(hit.calibratedEnergy);
+    } else {
+	e.push_back(hit.rawEnergy);
+    }
+
     e_t.push_back(hit.time);
     cfd.push_back(hit.cfd);
     pileup.push_back(hit.pileup);

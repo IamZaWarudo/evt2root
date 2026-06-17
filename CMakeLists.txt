@@ -22,7 +22,7 @@ add_executable(evt2root
   src/main.cxx
   src/RootTreeWriter.cxx
   src/EvtReader.cxx
-  src/ChannelMap.cxx
+  src/DetectorMap.cxx
   G__Evt2RootDict.cxx
 )
 

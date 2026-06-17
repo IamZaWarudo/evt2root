@@ -206,13 +206,25 @@ namespace {
 }
 
 EvtReader::EvtReader(const std::string& inputPath,
-		     const ChannelMap* channelMap)
+		     const DetectorMap* detectorMap)
   : fInput(inputPath, std::ios::binary),
     fInputPath(inputPath),
-    fChannelMap(channelMap)  {
+    fDetectorMap(detectorMap)  {
   if(!fInput.is_open()) {
     throw std::runtime_error("Could not open input EVT file: " + inputPath);
   }
+}
+
+const std::map<std::uint32_t, unsigned long long>& EvtReader::UnknownRawKeys() const {
+  return fUnknownRawKeys;
+}
+
+unsigned long long EvtReader::BadRingItems() const {
+  return fBadRingItems;
+}
+
+std::uint64_t EvtReader::FirstBadRingItemOffset() const {
+  return fFirstBadRingItemOffset;
 }
 
 bool EvtReader::ReadNext(RingItem& item) {
@@ -228,7 +240,11 @@ bool EvtReader::ReadNext(RingItem& item) {
   item.type = ReadLe32(header + 4);
 
   if(item.size < 8) {
-    throw std::runtime_error("Bad ring item size < 8 at offset " + std::to_string(item.offset));
+    fBadRingItems++;
+    if(fBadRingItems == 1) {
+      fFirstBadRingItemOffset = item.offset;
+    }
+    return false;
   }
 
   const std::size_t bodySize = item.size - 8;
@@ -296,7 +312,7 @@ bool EvtReader::DecodeFragmentPayload(const unsigned char* data,
                                       std::uint64_t fragmentTimestamp,
 				      std::uint32_t fragmentSourceId,
 				      std::uint32_t nestedSourceId,
-                                      DdasHitRecord& hit) const {
+                                      DdasHitRecord& hit) {
   if(bytes < 24) {
     return false;
   }
@@ -319,18 +335,37 @@ bool EvtReader::DecodeFragmentPayload(const unsigned char* data,
     return false;
   }
 
-  if(fChannelMap) {
-  hit.id = fChannelMap->Map(word1);
-  if(hit.id < 0) {
-    return false;
+  if(fDetectorMap) {
+    const DetectorMapEntry* entry = fDetectorMap->FindByRawKey(word1);
+    if(entry) {
+      hit.crate = entry->crate;
+      hit.slot = entry->slot;
+      hit.channel = entry->channel;
+      hit.address = entry->address;
+      hit.id = entry->number;
+      hit.hasDetectorMapEntry = true;
+      hit.detectorName = entry->name;
+      hit.calibratedEnergy = entry->offset + entry->gain * static_cast<double>(word5);
+    } else {
+      hit.id = -1;
+      hit.hasDetectorMapEntry = false;
+      hit.calibratedEnergy = static_cast<double>(word5);
+      fUnknownRawKeys[word1]++;
+    }
+  } else {
+    hit.id = static_cast<int>(word1 & 0xffff);
+    hit.calibratedEnergy = static_cast<double>(word5);
   }
-} else {
-  hit.id = static_cast<int>(word1 & 0xffff);
-}
-
-  hit.energy = static_cast<double>(word5);
+ 
+  hit.rawEnergy = static_cast<double>(word5);
+  hit.energy = hit.rawEnergy;
   hit.time = static_cast<double>(fragmentTimestamp);
-  hit.cfd = static_cast<int>(word2 & 0xffff);
+  
+  const std::uint32_t cfdWord = word2 & 0xffff;
+  hit.cfdForced = (cfdWord & 0x8000) != 0;
+  hit.cfdSource = (cfdWord & 0x4000) != 0;
+  hit.cfd = static_cast<int>(cfdWord & 0x3fff);
+
   hit.pileup = 0;
   hit.qdc.clear();
   hit.trace.clear();
