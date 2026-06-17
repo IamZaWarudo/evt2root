@@ -216,8 +216,8 @@ EvtReader::EvtReader(const std::string& inputPath,
   }
 }
 
-const std::map<std::uint32_t, unsigned long long>& EvtReader::UnknownRawKeys() const {
-  return fUnknownRawKeys;
+const std::map<std::uint32_t, unsigned long long>& EvtReader::UnknownAddresses() const {
+  return fUnknownAddresses;
 }
 
 unsigned long long EvtReader::BadRingItems() const {
@@ -973,7 +973,7 @@ bool EvtReader::DecodePixieHit(const unsigned char* data,
       hit.calibratedEnergy = hit.rawEnergy;
 
       // The existing diagnostic map can also hold an unknown address.
-      fUnknownRawKeys[hit.address]++;
+      fUnknownAddresses[hit.address]++;
     }
   } else {
     if(hit.slot >= 2) {

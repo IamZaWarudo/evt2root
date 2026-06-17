@@ -71,7 +71,7 @@ public:
   void ScanPhysicsHits(std::size_t maxEvents);
   void ScanRawHits(std::size_t maxEvents);
   bool ReadNextPhysicsEvent(DdasEventRecord& event);
-  const std::map<std::uint32_t, unsigned long long>& UnknownRawKeys() const;
+  const std::map<std::uint32_t, unsigned long long>& UnknownAddresses() const;
   unsigned long long BadRingItems() const;
   std::uint64_t FirstBadRingItemOffset() const;
   unsigned long long DdasPayloadsSeen() const;
@@ -99,7 +99,7 @@ private:
   unsigned long long fNextEventId = 0;
 
   const DetectorMap* fDetectorMap = nullptr;
-  std::map<std::uint32_t, unsigned long long> fUnknownRawKeys;
+  std::map<std::uint32_t, unsigned long long> fUnknownAddresses;
   unsigned long long fBadRingItems = 0;
   std::uint64_t fFirstBadRingItemOffset = 0;
   unsigned long long fDdasPayloadsSeen = 0;

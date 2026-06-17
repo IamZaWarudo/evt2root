@@ -91,21 +91,34 @@ namespace {
     return 0;
   }
 
-  int RunMakeMapMode(const std::string& inputPath,
+    int RunMakeMapMode(const std::string& inputPath,
                      const std::string& outputPath,
                      unsigned long long maxEvents) {
+    struct ObservedChannel {
+      int crate = -1;
+      int slot = -1;
+      int channel = -1;
+      unsigned long long count = 0;
+    };
+
     EvtReader reader(inputPath);
 
-    std::map<std::uint32_t, unsigned long long> counts;
+    std::map<std::uint32_t, ObservedChannel> channels;
     DdasEventRecord event;
     unsigned long long events = 0;
 
     while(reader.ReadNextPhysicsEvent(event)) {
       for(const DdasHitRecord& hit : event.hits) {
-        counts[hit.raw[1]]++;
+        ObservedChannel& observed = channels[hit.address];
+
+        observed.crate = hit.crate;
+        observed.slot = hit.slot;
+        observed.channel = hit.channel;
+        observed.count++;
       }
 
       events++;
+
       if(maxEvents > 0 && events >= maxEvents) {
         break;
       }
@@ -113,27 +126,48 @@ namespace {
 
     std::ofstream output(outputPath);
     if(!output.is_open()) {
-      throw std::runtime_error("Could not create channel map template: " + outputPath);
+      throw std::runtime_error(
+        "Could not create detector map template: " + outputPath
+      );
     }
 
-    output << "# rawKey betasortId label count\n";
+    output
+      << "address\traw_key\tcrate\tslot\tchannel\tname\t"
+      << "number\tstrip\toffset\tgain\tquad\ttime\tcount\n";
 
-    for(const auto& entry : counts) {
+    for(const auto& item : channels) {
+      const std::uint32_t address = item.first;
+      const ObservedChannel& observed = item.second;
+
       output << "0x"
-             << std::hex << std::setw(8) << std::setfill('0') << entry.first
-             << std::dec << std::setfill(' ')
-             << " -1 TODO "
-             << entry.second
+             << std::hex
+             << std::setw(8)
+             << std::setfill('0')
+             << address
+             << std::dec
+             << std::setfill(' ')
+             << "\t0x00000000"
+             << "\t" << observed.crate
+             << "\t" << observed.slot
+             << "\t" << observed.channel
+             << "\tTODO"
+             << "\t-1"
+             << "\t0"
+             << "\t0"
+             << "\t1"
+             << "\t0"
+             << "\t0"
+             << "\t" << observed.count
              << "\n";
     }
 
     std::cout << "Scanned " << events << " events\n"
-              << "Found " << counts.size() << " raw channel keys\n"
+              << "Found " << channels.size()
+              << " detector addresses\n"
               << "Wrote " << outputPath << "\n";
 
     return 0;
   }
-
 
   std::string RootOutputPath(const std::string& outputPath,
                              EnergyMode energyMode) {
@@ -169,25 +203,30 @@ namespace {
     return true;
   }
 
-  void PrintUnknownRawKeys(const EvtReader& reader) {
-    const auto& unknown = reader.UnknownRawKeys();
+  void PrintUnknownAddresses(const EvtReader& reader) {
+    const auto& unknown = reader.UnknownAddresses();
 
     if(unknown.empty()) {
-      std::cout << "Unknown raw keys: 0\n";
+      std::cout << "Unknown detector addresses: 0\n";
       return;
     }
 
-    std::cout << "Unknown raw keys: " << unknown.size() << "\n";
+    std::cout << "Unknown detector addresses: "
+              << unknown.size() << "\n";
 
     for(const auto& entry : unknown) {
       std::cout << "  0x"
-                << std::hex << std::setw(8) << std::setfill('0') << entry.first
-                << std::dec << std::setfill(' ')
+                << std::hex
+                << std::setw(8)
+                << std::setfill('0')
+                << entry.first
+                << std::dec
+                << std::setfill(' ')
                 << " count=" << entry.second
                 << "\n";
     }
-  }
-
+  } 
+ 
   void PrintBadRingItems(const EvtReader& reader) {
     const unsigned long long bad = reader.BadRingItems();
 
@@ -253,7 +292,7 @@ namespace {
 	std::cout << "\rConverted events: " << written << "\n";
 
 	writer.Close();
-	PrintUnknownRawKeys(reader);
+	PrintUnknownAddresses(reader);
 	PrintBadRingItems(reader);
  	PrintDdasDiagnostics(reader);
 
