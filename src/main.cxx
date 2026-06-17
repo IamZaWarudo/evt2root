@@ -132,7 +132,7 @@ namespace {
     }
 
     output
-      << "address\traw_key\tcrate\tslot\tchannel\tname\t"
+      << "address\tcrate\tslot\tchannel\tname\t"
       << "number\tstrip\toffset\tgain\tquad\ttime\tcount\n";
 
     for(const auto& item : channels) {
@@ -146,7 +146,6 @@ namespace {
              << address
              << std::dec
              << std::setfill(' ')
-             << "\t0x00000000"
              << "\t" << observed.crate
              << "\t" << observed.slot
              << "\t" << observed.channel

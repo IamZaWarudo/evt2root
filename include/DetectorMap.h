@@ -7,7 +7,6 @@
 
 struct DetectorMapEntry {
   std::uint32_t address = 0;
-  std::uint32_t rawKey = 0;
   int crate = -1;
   int slot = -1;
   int channel = -1;
@@ -24,11 +23,9 @@ class DetectorMap {
 public:
   void Load(const std::string& path);
   const DetectorMapEntry* FindByAddress(std::uint32_t address) const;
-  const DetectorMapEntry* FindByRawKey(std::uint32_t rawKey) const;
-
+  
 private:
   std::unordered_map<std::uint32_t, DetectorMapEntry> fEntriesByAddress;
-  std::unordered_map<std::uint32_t, DetectorMapEntry> fEntriesByRawKey;
-};
+  };
 
 #endif
