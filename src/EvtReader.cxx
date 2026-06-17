@@ -1,5 +1,6 @@
 #include "EvtReader.h"
 
+#include <cmath>
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
@@ -253,6 +254,239 @@ unsigned long long EvtReader::HitsWithExternalTimestamp() const {
 
 unsigned long long EvtReader::HitsWithTraces() const {
   return fHitsWithTraces;
+}
+
+bool EvtReader::RunDecoderSelfTest() {
+  int passed = 0;
+  int failed = 0;
+
+  const auto check = [&](bool condition, const std::string& name) {
+    if(condition) {
+      std::cout << "[PASS] " << name << "\n";
+      passed++;
+    } else {
+      std::cout << "[FAIL] " << name << "\n";
+      failed++;
+    }
+  };
+
+  const auto appendWord =
+    [](std::vector<unsigned char>& bytes, std::uint32_t word) {
+      bytes.push_back(static_cast<unsigned char>(word & 0xff));
+      bytes.push_back(static_cast<unsigned char>((word >> 8) & 0xff));
+      bytes.push_back(static_cast<unsigned char>((word >> 16) & 0xff));
+      bytes.push_back(static_cast<unsigned char>((word >> 24) & 0xff));
+    };
+
+  const auto makePacket =
+    [&](int msps,
+        int adcResolution,
+        int hardwareRevision,
+        const std::vector<std::uint32_t>& pixieWords) {
+      std::vector<unsigned char> packet;
+
+      const std::uint32_t totalWords =
+        static_cast<std::uint32_t>(pixieWords.size() + 2);
+
+      appendWord(packet, totalWords * 2);
+
+      const std::uint32_t moduleInfo =
+        static_cast<std::uint32_t>(msps) |
+        (static_cast<std::uint32_t>(adcResolution) << 16) |
+        (static_cast<std::uint32_t>(hardwareRevision) << 24);
+
+      appendWord(packet, moduleInfo);
+
+      for(const std::uint32_t word : pixieWords) {
+        appendWord(packet, word);
+      }
+
+      return packet;
+    };
+
+  EvtReader reader;
+  DdasHitRecord hit;
+
+  // Full 100-MSPS packet:
+  // base header + energy sums + QDC sums + external timestamp + trace.
+  const std::uint32_t fullWord0 =
+    2u |
+    (6u << 4) |
+    (1u << 8) |
+    (18u << 12) |
+    (20u << 17);
+
+  const std::uint32_t fullWord1 = 1234;
+  const std::uint32_t fullWord2 =
+    (16384u << 16) | 2u;
+  const std::uint32_t fullWord3 =
+    4321u | (4u << 16);
+
+  const std::vector<std::uint32_t> fullPixieWords = {
+    fullWord0,
+    fullWord1,
+    fullWord2,
+    fullWord3,
+
+    // Four energy sums:
+    11, 22, 33, 44,
+
+    // Eight QDC sums:
+    101, 102, 103, 104,
+    105, 106, 107, 108,
+
+    // External timestamp:
+    0x89abcdef,
+    0x00001234,
+
+    // Four 16-bit trace samples packed into two words:
+    100u | (101u << 16),
+    102u | (103u << 16)
+  };
+
+  const std::vector<unsigned char> fullPacket =
+    makePacket(100, 12, 12, fullPixieWords);
+
+  bool decoded = reader.DecodeFragmentPayload(
+    fullPacket.data(),
+    fullPacket.size(),
+    0,
+    7,
+    8,
+    hit
+  );
+
+  check(decoded, "decode full 100-MSPS packet");
+  check(hit.crate == 1 && hit.slot == 6 && hit.channel == 2,
+        "traditional crate slot channel");
+  check(hit.address == 0x00010602,
+        "traditional detector address");
+  check(hit.rawEnergy == 4321,
+        "raw energy");
+  check(hit.headerLength == 18 && hit.eventLength == 20,
+        "header and event lengths");
+  check(hit.energySums.size() == 4 &&
+        hit.energySums.front() == 11 &&
+        hit.energySums.back() == 44,
+        "energy sums");
+  check(hit.qdc.size() == 8 &&
+        hit.qdc.front() == 101 &&
+        hit.qdc.back() == 108,
+        "QDC sums");
+  check(hit.hasExternalTimestamp &&
+        hit.externalTimestamp ==
+          ((0x1234ULL << 32) | 0x89abcdefULL),
+        "external timestamp");
+  check(hit.trace.size() == 4 &&
+        hit.trace[0] == 100 &&
+        hit.trace[1] == 101 &&
+        hit.trace[2] == 102 &&
+        hit.trace[3] == 103,
+        "trace samples");
+  check(hit.cfd == 16384 &&
+        std::abs(hit.cfdCorrection - 5.0) < 1.0e-9,
+        "100-MSPS CFD");
+
+  // Base 250-MSPS packet.
+  const std::uint32_t word250_0 =
+    3u | (4u << 4) | (1u << 8) | (4u << 12) | (4u << 17);
+
+  const std::vector<unsigned char> packet250 =
+    makePacket(
+      250,
+      14,
+      15,
+      {
+        word250_0,
+        10,
+        (1u << 30) | (8192u << 16),
+        2000
+      }
+    );
+
+  hit = DdasHitRecord{};
+
+  decoded = reader.DecodeFragmentPayload(
+    packet250.data(), packet250.size(), 0, 0, 0, hit
+  );
+
+  check(decoded, "decode 250-MSPS packet");
+  check(hit.cfd == 8192 &&
+        hit.cfdTriggerSource == 1 &&
+        std::abs(hit.cfdCorrection + 2.0) < 1.0e-9,
+        "250-MSPS CFD");
+  check(hit.time == 80.0,
+        "250-MSPS coarse timestamp");
+
+  // Revision-H 500-MSPS packet.
+  const std::uint32_t word500_0 =
+    33u |
+    (7u << 6) |
+    (2u << 10) |
+    (4u << 12) |
+    (4u << 17);
+
+  const std::vector<unsigned char> packet500 =
+    makePacket(
+      500,
+      14,
+      17,
+      {
+        word500_0,
+        20,
+        (3u << 29) | (4096u << 16),
+        3000
+      }
+    );
+
+  hit = DdasHitRecord{};
+
+  decoded = reader.DecodeFragmentPayload(
+    packet500.data(), packet500.size(), 0, 0, 0, hit
+  );
+
+  check(decoded, "decode revision-H 500-MSPS packet");
+  check(hit.crate == 2 && hit.slot == 7 && hit.channel == 33,
+        "revision-H address fields");
+  check(hit.cfd == 4096 &&
+        hit.cfdTriggerSource == 3 &&
+        !hit.cfdFailed &&
+        std::abs(hit.cfdCorrection - 5.0) < 1.0e-9,
+        "500-MSPS CFD");
+  check(hit.time == 200.0,
+        "500-MSPS coarse timestamp");
+
+  // Corrupt DDAS packet size.
+  std::vector<unsigned char> corruptSize = fullPacket;
+  corruptSize[0] = 43;
+
+  check(!LooksLikeDdasHit(corruptSize.data(), corruptSize.size()),
+        "reject odd DDAS packet size");
+
+  // Corrupt trace length: change four samples to three.
+  std::vector<unsigned char> corruptTrace = fullPacket;
+  const std::size_t word3Offset = 5 * sizeof(std::uint32_t);
+
+  const std::uint32_t corruptWord3 =
+    4321u | (3u << 16);
+
+  corruptTrace[word3Offset + 0] =
+    static_cast<unsigned char>(corruptWord3 & 0xff);
+  corruptTrace[word3Offset + 1] =
+    static_cast<unsigned char>((corruptWord3 >> 8) & 0xff);
+  corruptTrace[word3Offset + 2] =
+    static_cast<unsigned char>((corruptWord3 >> 16) & 0xff);
+  corruptTrace[word3Offset + 3] =
+    static_cast<unsigned char>((corruptWord3 >> 24) & 0xff);
+
+  check(!LooksLikeDdasHit(corruptTrace.data(), corruptTrace.size()),
+        "reject odd trace length");
+
+  std::cout << "Self-test summary: "
+            << passed << " passed, "
+            << failed << " failed\n";
+
+  return failed == 0;
 }
 
 bool EvtReader::ReadNext(RingItem& item) {

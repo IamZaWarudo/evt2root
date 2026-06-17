@@ -81,8 +81,12 @@ public:
   unsigned long long HitsWithQdcSums() const;
   unsigned long long HitsWithExternalTimestamp() const;
   unsigned long long HitsWithTraces() const;
+  
+  static bool RunDecoderSelfTest();
 
 private:
+  EvtReader() = default;
+
   struct RingItem {
     std::uint64_t offset = 0;
     std::uint32_t size = 0;

@@ -27,6 +27,7 @@ namespace {
       << "  " << programName << " makemap input.evt output_map.txt [-max-events N]\n"
       << "\n"
       << "Developer/debug:\n"
+      << "  " << programName << " selftest\n"
       << "  " << programName << " fake output.root [-events N]\n";
   }
 
@@ -350,6 +351,10 @@ if(mode == "convert") {
         OptionCount(argc, argv, 4, "-max-events", 0);
 
       return RunMakeMapMode(argv[2], argv[3], maxEvents);
+    }
+
+    if(mode == "selftest") {
+      return EvtReader::RunDecoderSelfTest() ? 0 : 1;
     }
 
     if(mode == "fake") {
