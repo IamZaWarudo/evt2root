@@ -387,6 +387,127 @@ bool EvtReader::RunDecoderSelfTest() {
         std::abs(hit.cfdCorrection - 5.0) < 1.0e-9,
         "100-MSPS CFD");
 
+  // Test every valid optional-header combination individually.
+  struct OptionalHeaderCase {
+    int headerLength;
+    bool energySums;
+    bool qdcSums;
+    bool externalTimestamp;
+  };
+
+  const std::vector<OptionalHeaderCase> optionalHeaderCases = {
+    {4,  false, false, false},
+    {6,  false, false, true},
+    {8,  true,  false, false},
+    {10, true,  false, true},
+    {12, false, true,  false},
+    {14, false, true,  true},
+    {16, true,  true,  false},
+    {18, true,  true,  true}
+  };
+
+  for(const OptionalHeaderCase& testCase : optionalHeaderCases) {
+    const std::uint32_t headerLength =
+      static_cast<std::uint32_t>(testCase.headerLength);
+
+    const std::uint32_t headerWord0 =
+      1u |
+      (2u << 4) |
+      (headerLength << 12) |
+      (headerLength << 17);
+
+    std::vector<std::uint32_t> pixieWords = {
+      headerWord0,
+      100,
+      (1000u << 16),
+      2000
+    };
+
+    if(testCase.energySums) {
+      pixieWords.push_back(11);
+      pixieWords.push_back(22);
+      pixieWords.push_back(33);
+      pixieWords.push_back(44);
+    }
+
+    if(testCase.qdcSums) {
+      for(std::uint32_t value = 101; value <= 108; ++value) {
+        pixieWords.push_back(value);
+      }
+    }
+
+    if(testCase.externalTimestamp) {
+      pixieWords.push_back(0x89abcdef);
+      pixieWords.push_back(0x00001234);
+    }
+
+    const std::vector<unsigned char> packet =
+      makePacket(100, 12, 12, pixieWords);
+
+    hit = DdasHitRecord{};
+
+    const bool layoutDecoded = reader.DecodeFragmentPayload(
+      packet.data(),
+      packet.size(),
+      0,
+      0,
+      0,
+      hit
+    );
+
+    const bool energyCorrect =
+      testCase.energySums
+        ? hit.energySums.size() == 4
+        : hit.energySums.empty();
+
+    const bool qdcCorrect =
+      testCase.qdcSums
+        ? hit.qdc.size() == 8
+        : hit.qdc.empty();
+
+    const bool timestampCorrect =
+      testCase.externalTimestamp
+        ? hit.hasExternalTimestamp &&
+          hit.externalTimestamp ==
+            ((0x1234ULL << 32) | 0x89abcdefULL)
+        : !hit.hasExternalTimestamp;
+
+    check(
+      layoutDecoded &&
+      hit.headerLength == testCase.headerLength &&
+      hit.eventLength == testCase.headerLength &&
+      hit.trace.empty() &&
+      energyCorrect &&
+      qdcCorrect &&
+      timestampCorrect,
+      "optional header length " +
+        std::to_string(testCase.headerLength)
+    );
+  }
+
+  // Header length 5 is not a valid FRIB DDAS layout.
+  const std::vector<unsigned char> invalidHeaderPacket =
+    makePacket(
+      100,
+      12,
+      12,
+      {
+        1u | (2u << 4) | (5u << 12) | (5u << 17),
+        100,
+        (1000u << 16),
+        2000,
+        999
+      }
+    );
+
+  check(
+    !LooksLikeDdasHit(
+      invalidHeaderPacket.data(),
+      invalidHeaderPacket.size()
+    ),
+    "reject unsupported header length"
+  );
+
   // Base 250-MSPS packet.
   const std::uint32_t word250_0 =
     3u | (4u << 4) | (1u << 8) | (4u << 12) | (4u << 17);
