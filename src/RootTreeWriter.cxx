@@ -21,6 +21,7 @@ RootTreeWriter::RootTreeWriter(const std::string& outputPath,
   fTree->Branch("id", &id);
   fTree->Branch("e", &e);
   fTree->Branch("e_t", &e_t);
+  fTree->Branch("correctedTime", &correctedTime);
   fTree->Branch("cfd", &cfd);
   fTree->Branch("pileup", &pileup);
   fTree->Branch("qdc", &qdc);
@@ -38,6 +39,7 @@ void RootTreeWriter::ClearEvent() {
   id.clear();
   e.clear();
   e_t.clear();
+  correctedTime.clear();
   cfd.clear();
   pileup.clear();
   qdc.clear();
@@ -54,6 +56,7 @@ void RootTreeWriter::FillFakeEvent(unsigned long long eventId) {
   id.push_back(256);
   e.push_back(1332.0);
   e_t.push_back(1000000.0 + eventId * 100.0);
+  correctedTime.push_back(1000000.0 + eventId * 100.0);
   cfd.push_back(0);
   pileup.push_back(0);
   qdc.push_back({10, 20, 30, 40});
@@ -63,6 +66,7 @@ void RootTreeWriter::FillFakeEvent(unsigned long long eventId) {
   id.push_back(257);
   e.push_back(1173.0);
   e_t.push_back(1000025.0 + eventId * 100.0);
+  correctedTime.push_back(1000025.0 + eventId * 100.0);
   cfd.push_back(128);
   pileup.push_back(0);
   qdc.push_back({11, 21, 31, 41});
@@ -88,6 +92,7 @@ void RootTreeWriter::FillEvent(const DdasEventRecord& event) {
     }
 
     e_t.push_back(hit.time);
+    correctedTime.push_back(hit.correctedTime);
     cfd.push_back(hit.cfd);
     pileup.push_back(hit.pileup);
     qdc.push_back(hit.qdc);

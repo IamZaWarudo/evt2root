@@ -871,22 +871,7 @@ bool EvtReader::DecodeDdasHit(const unsigned char* data,
   for(std::size_t i = 0; i < 6; ++i) {
     hit.raw[i] = ReadLe32(data + i * 4);
   }
-
-  const std::uint32_t timeLow = ReadLe32(data + 12);
-  const std::uint32_t timeAndCfd = ReadLe32(data + 16);
-
-  const std::uint64_t timestamp =
-    (static_cast<std::uint64_t>(timeAndCfd & 0xffff) << 32) |
-    timeLow;
-
-  if(hit.moduleMSPS == 250) {
-    hit.time = static_cast<double>(timestamp * 8);
-  } else {
-    // Both 100 and 500 MSPS modules use a 100 MHz timestamp clock.
-    hit.time = static_cast<double>(timestamp * 10);
-  }
-
-  return true;
+    return true;
 }
 
 bool EvtReader::DecodePixieHit(const unsigned char* data,
@@ -977,7 +962,20 @@ bool EvtReader::DecodePixieHit(const unsigned char* data,
 
   // Preserve the decoded coarse timestamp for now. Spreadsheet timing
   // corrections will be introduced separately.
-  hit.time = static_cast<double>(coarseTimestamp);
+    // Convert the raw Pixie timestamp into nanoseconds before applying
+  // detector-specific spreadsheet timing offsets.
+
+  if(hit.moduleMSPS == 250) {
+    hit.time = static_cast<double>(coarseTimestamp * 8);
+  } else if(hit.moduleMSPS == 100 ||
+            hit.moduleMSPS == 500) {
+    hit.time = static_cast<double>(coarseTimestamp * 10);
+  } else {
+    return false;
+  }
+
+  hit.correctedTime = hit.time;
+  hit.hasTimeCorrection = false;
 
   hit.energySums.clear();
   hit.qdc.clear();
@@ -1095,6 +1093,10 @@ bool EvtReader::DecodePixieHit(const unsigned char* data,
       hit.id = entry->number;
       hit.hasDetectorMapEntry = true;
       hit.detectorName = entry->name;
+
+	hit.correctedTime =
+	 hit.time + entry->time;
+	hit.hasTimeCorrection = true;
 
       if(entry->gain != 0.0) {
         hit.calibratedEnergy =

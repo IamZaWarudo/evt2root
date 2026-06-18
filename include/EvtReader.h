@@ -20,6 +20,9 @@
   bool hasEnergyCalibration = false;
 
   double time = 0.0;
+  double correctedTime = 0.0;
+  bool hasTimeCorrection = false;
+
   int cfd = 0;
   int pileup = 0;
 

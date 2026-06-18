@@ -35,6 +35,7 @@ private:
   std::vector<int> id;
   std::vector<double> e;
   std::vector<double> e_t;
+  std::vector<double> correctedTime;
   std::vector<int> cfd;
   std::vector<int> pileup;
   std::vector<std::vector<int>> qdc;
