@@ -1,0 +1,291 @@
+EVT2ROOT DDAS DECODING SUMMARY
+==============================
+
+OVERVIEW
+--------
+
+evt2root combines:
+
+1. NSCLDAQ/FRIBDAQ built-event parsing similar to ~/Packages/convert.
+2. Modern Pixie-16 hit decoding modeled on FRIBDAQ/DDASFormat 2.1-dev.
+3. Detector mapping, calibration, diagnostics, event grouping, and ROOT output.
+
+evt2root does not link against DDASFormat. It independently implements the relevant decoding rules.
+
+
+EXPECTED DATA STRUCTURE
+-----------------------
+
+NSCL ring item: size + type 30
+  -> 20-byte ring-item body header
+  -> built-event size
+  -> repeated 20-byte fragment headers
+  -> nested type-30 ring item
+  -> nested 20-byte body header
+  -> DDAS size word and module-information word
+  -> Pixie-16 channel header
+  -> optional energy/QDC/timestamp data
+  -> trace samples
+
+All fragments in an outer built event are grouped into one DdasEventRecord and one ROOT event.
+
+
+DECODING CAPABILITIES
+---------------------
+
+evt2root decodes:
+
+- DDAS packet size, expressed in 16-bit words.
+- Module sampling rate: 100, 250, or 500 MSPS.
+- ADC resolution.
+- Hardware revision.
+- Traditional and Revision-H crate/slot/channel layouts.
+- Header length and event length.
+- Pileup/finish-code flag.
+- 48-bit internal timestamp.
+- Raw CFD value.
+- CFD trigger source.
+- CFD failure status.
+- Module-specific CFD correction.
+- Raw energy.
+- ADC overflow/underflow flag.
+- Four energy sums.
+- Eight QDC sums.
+- 48-bit external timestamp.
+- Packed 16-bit trace samples.
+- Fragment and nested source IDs.
+
+Supported DDAS header lengths are:
+
+4, 6, 8, 10, 12, 14, 16, and 18 words.
+
+These represent all valid combinations of:
+
+- Base header: 4 words
+- External timestamp: 2 words
+- Energy sums: 4 words
+- QDC sums: 8 words
+
+
+FORMAT VALIDATION
+-----------------
+
+evt2root rejects data when:
+
+- The DDAS packet is too short.
+- The size in 16-bit words is odd.
+- The declared packet size exceeds available data.
+- The module rate is not 100, 250, or 500 MSPS.
+- The header length is unsupported.
+- The event length is shorter than the header.
+- The trace length is odd.
+- eventLength != headerLength + traceLength/2.
+- Optional data does not consume exactly the declared header.
+- A fragment or nested ring item extends past its container.
+
+The decoder self-test currently reports:
+
+28 passed, 0 failed
+
+It covers all eight header layouts, 100/250/500-MSPS modules,
+Revision-H addressing, optional data, traces, and malformed lengths.
+
+
+FEATURES BORROWED FROM FRIBDAQ/DDASFORMAT
+-----------------------------------------
+
+At the feature and format level, evt2root follows DDASFormat for:
+
+- DDAS size and module-information words.
+- Module MSPS, ADC resolution, and hardware revision.
+- Pixie-16 header bit masks.
+- Revision-H address layout.
+- 100-, 250-, and 500-MSPS support.
+- Module-specific timestamp scaling.
+- Module-specific CFD decoding and correction formulas.
+- Energy sums.
+- QDC sums.
+- External timestamps.
+- Packed trace decoding.
+- All valid optional-header combinations.
+- Header/event/trace length validation.
+- Unsupported-module and unsupported-layout rejection.
+
+Relevant upstream implementation:
+
+https://github.com/FRIBDAQ/DDASFormat/blob/2.1-dev/DDASHitUnpacker.cpp
+
+https://github.com/FRIBDAQ/DDASFormat/blob/2.1-dev/DDASBitMasks.h
+
+https://github.com/FRIBDAQ/DDASFormat/blob/2.1-dev/unpackertests.cpp
+
+
+FEATURES BORROWED FROM ~/PACKAGES/CONVERT
+-----------------------------------------
+
+evt2root retains or develops ideas present in convert:
+
+- Reading NSCL .evt files.
+- Searching for type-30 physics ring items.
+- Reading ring-item and body headers.
+- Extracting Pixie-16 base-header words.
+- Decoding crate, slot, channel, energy, timestamp, CFD, and pileup.
+- Reading QDC sums.
+- Unpacking two 16-bit trace samples from each 32-bit word.
+- Creating a hardware-derived detector ID.
+- Representing a decoded DDAS hit for ROOT-oriented analysis.
+
+evt2root improves this design by:
+
+- Parsing wrapper sizes instead of skipping a fixed 14 words.
+- Preserving built-event grouping and multiplicity.
+- Supporting multiple fragments per event.
+- Reading the DDAS module-information word.
+- Supporting 100-, 250-, and 500-MSPS modules.
+- Supporting Revision-H hardware.
+- Supporting external timestamps and every optional-header combination.
+- Adding strict bounds and consistency checks.
+- Using dynamically sized vectors instead of fixed trace arrays.
+- Adding decoder self-tests and conversion diagnostics.
+
+
+COMPARISON
+----------
+
+Feature                         evt2root   DDASFormat   convert
+----------------------------------------------------------------
+NSCL ring-item parsing          Yes        No           Yes
+Built-event grouping            Yes        No           No
+DDAS size/module prefix         Yes        Yes          Skipped
+100-MSPS modules                Yes        Yes          No
+250-MSPS modules                Yes        Yes          Yes
+500-MSPS modules                Yes        Yes          No
+Revision-H addressing           Yes        Yes          No
+Energy sums                     Yes        Yes          Partial
+QDC sums                        Yes        Yes          Partial
+External timestamp              Yes        Yes          No
+Trace decoding                  Yes        Yes          Yes
+All header combinations         Yes        Yes          No
+Strong corruption checks        Yes        Yes          No
+Detector mapping/calibration    Yes        No           Basic ID
+ROOT event output               Yes        No           Minimal/demo
+
+
+EVT2ROOT-SPECIFIC FEATURES
+--------------------------
+
+evt2root adds functionality that DDASFormat does not provide:
+
+- Complete outer NSCLDAQ built-event traversal.
+- Grouping DDAS hits into physics events.
+- Detector address:
+    address = (crate << 16) | (slot << 8) | channel
+- Detector-map loading and validation.
+- Unknown-address reporting.
+- Map-template generation.
+- Linear energy calibration:
+    calibratedEnergy = offset + gain * rawEnergy
+- Detector-specific timing offsets.
+- Raw and calibrated conversion modes.
+- ROOT output with event-level vectors.
+- Ring-item and DDAS decoding diagnostics.
+- Inspect, scan, rawscan, makemap, fake, and selftest modes.
+
+
+IMPORTANT TIME-HANDLING CAVEAT
+------------------------------
+
+DDASFormat defines the full timestamp as:
+
+    fullTime = coarseTime + cfdCorrection
+
+evt2root correctly decodes and calculates cfdCorrection, but it does not
+currently add that value to hit.time.
+
+The ROOT branches currently contain:
+
+    e_t           = coarse timestamp in nanoseconds
+    correctedTime = coarse timestamp + detector-map timing offset
+    cfd           = raw CFD value
+
+Therefore, the FRIB-equivalent full timestamp is:
+
+    fullTime = e_t + cfdCorrection
+
+The full detector-corrected timestamp would be:
+
+    fullCorrectedTime = correctedTime + cfdCorrection
+
+However, cfdCorrection is available through rawscan but is not currently
+written to the ROOT tree.
+
+convert’s 250-MSPS GetTime() accessor effectively includes the CFD
+correction, although convert does not support the generalized 100/250/500
+module model.
+
+
+ROOT OUTPUT
+-----------
+
+The ROOT tree stores:
+
+- evID
+- multi
+- id
+- e
+- e_t
+- correctedTime
+- cfd
+- pileup
+- qdc
+- traceLength
+- trace
+
+The decoder also extracts the following information, but it is not currently
+stored in the ROOT tree:
+
+- Module MSPS
+- ADC resolution
+- Hardware revision
+- CFD correction
+- CFD failure status
+- CFD trigger source
+- Trace overflow/underflow
+- Energy sums
+- External timestamp
+- Fragment source IDs
+- Raw DDAS words
+
+
+OTHER LIMITATIONS
+-----------------
+
+- Only the expected nested type-30 built-event structure is accepted.
+- Barrier values are not retained.
+- builtEventBytes is checked against the available buffer, but it is not used
+  as the exact fragment-loop boundary.
+- Detector calibration is linear. The detector map's quadratic field is read
+  but not applied.
+- An invalid DDAS hit can be skipped while other valid hits in the same built
+  event are retained.
+- The synthetic self-test validates hit decoding, but there is no real .evt
+  regression file in the repository testing the entire outer event structure.
+
+
+OVERALL ASSESSMENT
+------------------
+
+evt2root is substantially more complete and robust than ~/Packages/convert.
+
+Its single-hit binary decoding is closely aligned with FRIBDAQ/DDASFormat
+2.1-dev, including modern module information, Revision-H support, all optional
+headers, traces, and module-specific CFD formulas.
+
+Its main deviation from DDASFormat is timestamp semantics: it calculates the
+CFD correction but leaves the stored ROOT time as the coarse timestamp.
+
+The best description is:
+
+    "A standalone NSCLDAQ built-event reader and ROOT converter containing
+     a mostly DDASFormat-compatible Pixie-16 unpacker, expanded with detector
+     mapping, calibration, diagnostics, and event grouping."
