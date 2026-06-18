@@ -256,6 +256,10 @@ unsigned long long EvtReader::HitsWithTraces() const {
   return fHitsWithTraces;
 }
 
+unsigned long long EvtReader::HitsWithoutEnergyCalibration() const {
+  return fHitsWithoutEnergyCalibration;
+}
+
 bool EvtReader::RunDecoderSelfTest() {
   int passed = 0;
   int failed = 0;
@@ -824,7 +828,12 @@ bool EvtReader::DecodeFragmentPayload(const unsigned char* data,
     fHitsWithTraces++;
   }
 
-  return true;
+  if(hit.hasDetectorMapEntry &&
+     !hit.hasEnergyCalibration) {
+    fHitsWithoutEnergyCalibration++;
+  }
+
+  return true;  
 }
 
 bool EvtReader::DecodeDdasHit(const unsigned char* data,
@@ -1078,7 +1087,7 @@ bool EvtReader::DecodePixieHit(const unsigned char* data,
   }
 
 
-  if(fDetectorMap) {
+   if(fDetectorMap) {
     const DetectorMapEntry* entry =
       fDetectorMap->FindByAddress(hit.address);
 
@@ -1086,14 +1095,22 @@ bool EvtReader::DecodePixieHit(const unsigned char* data,
       hit.id = entry->number;
       hit.hasDetectorMapEntry = true;
       hit.detectorName = entry->name;
-      hit.calibratedEnergy =
-        entry->offset + entry->gain * hit.rawEnergy;
+
+      if(entry->gain != 0.0) {
+        hit.calibratedEnergy =
+          entry->offset + entry->gain * hit.rawEnergy;
+        hit.hasEnergyCalibration = true;
+      } else {
+        // Preserve raw energy when no calibration is available.
+        hit.calibratedEnergy = hit.rawEnergy;
+        hit.hasEnergyCalibration = false;
+      }
     } else {
       hit.id = -1;
       hit.hasDetectorMapEntry = false;
+      hit.hasEnergyCalibration = false;
       hit.calibratedEnergy = hit.rawEnergy;
 
-      // The existing diagnostic map can also hold an unknown address.
       fUnknownAddresses[hit.address]++;
     }
   } else {
@@ -1106,12 +1123,13 @@ bool EvtReader::DecodePixieHit(const unsigned char* data,
       hit.id = -1;
     }
 
+    hit.hasEnergyCalibration = false;
     hit.calibratedEnergy = hit.rawEnergy;
   }
 
   return true;
 }
-
+ 
 bool EvtReader::DecodePhysicsEvent(const RingItem& item, DdasEventRecord& event) {
   event.hits.clear();
 

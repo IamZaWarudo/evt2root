@@ -17,6 +17,7 @@
   double energy = 0.0;
   double rawEnergy = 0.0;
   double calibratedEnergy = 0.0;
+  bool hasEnergyCalibration = false;
 
   double time = 0.0;
   int cfd = 0;
@@ -81,6 +82,7 @@ public:
   unsigned long long HitsWithQdcSums() const;
   unsigned long long HitsWithExternalTimestamp() const;
   unsigned long long HitsWithTraces() const;
+  unsigned long long HitsWithoutEnergyCalibration() const;
   
   static bool RunDecoderSelfTest();
 
@@ -110,6 +112,7 @@ private:
   unsigned long long fHitsWithQdcSums = 0;
   unsigned long long fHitsWithExternalTimestamp = 0;
   unsigned long long fHitsWithTraces = 0;
+  unsigned long long fHitsWithoutEnergyCalibration = 0;
 
   bool ReadNext(RingItem& item);
   bool DecodePhysicsEvent(const RingItem& item, DdasEventRecord& event);
